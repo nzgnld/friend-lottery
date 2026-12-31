@@ -54,6 +54,10 @@
   }
   .edit-btn:active{ transform:scale(.97); }
   .edit-btn svg{ width:15px; height:15px; }
+  /* owner controls stay hidden for friends; only ?owner=1 reveals them */
+  .owner-only{ display:none !important; }
+  body.is-owner .owner-only{ display:inline-flex !important; }
+  body:not(.is-owner) .sheet, body:not(.is-owner) .scrim{ display:none; }
 
   h1{
     margin:6px 0 4px; text-align:center;
@@ -151,7 +155,6 @@
   }
   .dot{ flex:0 0 auto; width:11px; height:11px; border-radius:50%; }
   .prize-chip .name{ flex:1; font-size:14.5px; word-break:break-word; }
-  .prize-chip .pct{ color:var(--ink-dim); font-size:12.5px; }
 
   .history{ width:min(88vw,420px); margin:22px auto 0; display:none; }
   .history.show{ display:block; }
@@ -269,11 +272,11 @@
 <div class="sparkles" aria-hidden="true"></div>
 <main>
   <div class="topbar">
-    <button class="edit-btn" id="shareBtn" type="button">
+    <button class="edit-btn owner-only" id="shareBtn" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
       <span id="shareLabel">复制分享链接</span>
     </button>
-    <button class="edit-btn" id="openEdit" type="button">
+    <button class="edit-btn owner-only" id="openEdit" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
       改奖品
     </button>
@@ -314,7 +317,7 @@
 <div class="scrim" id="scrim"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="改奖品">
   <h2>改奖品</h2>
-  <p class="note">奖品名字随便改，权重越大越容易抽中。改完点下面的「复制带新奖品的分享链接」，把链接发到微信，朋友打开看到的就是这套新奖品——标题、权重和「每人只能抽一次」都会一起带过去。点「就这样」是先在自己页面上试抽看看。</p>
+  <p class="note">奖品名字随便改，权重越大越容易抽中，但朋友打开时看不到概率：转盘每格一样大，奖品一览也不显示百分比。改完点下面的「复制带新奖品的分享链接」发到微信，朋友看到的就是这套新奖品，也看不到「改奖品」按钮；你自己要再改时，在链接的 # 前面加 ?owner=1 打开（形如 …/?owner=1#c=…）。点「就这样」是先在自己页面上试抽看看。</p>
 
   <label class="field-label" for="titleInput">标题</label>
   <input type="text" id="titleInput" maxlength="16" placeholder="朋友抽奖" />
@@ -424,6 +427,9 @@
   }
 
   var config = loadConfig();
+  var isOwner = false;
+  try { isOwner = new URLSearchParams(location.search).get("owner") === "1"; } catch(e){}
+  if (isOwner) document.body.classList.add("is-owner");
   var rotation = 0;       // current wheel rotation, degrees clockwise
   var spinning = false;
   var drawnCount = 0;
@@ -439,14 +445,13 @@
   function totalWeight(){
     return config.prizes.reduce(function(s,p){ return s + p.weight; }, 0);
   }
-  /* segment spans, degrees clockwise from top */
+  /* Visual segment spans: every prize gets an equal slice, so the wheel
+     itself never reveals the odds. pickWinner() still draws by weight,
+     and draw() lands the pointer inside the winner's equal slice. */
   function spans(){
-    var total = totalWeight(), acc = 0;
-    return config.prizes.map(function(p){
-      var size = p.weight / total * 360;
-      var seg = { start: acc, end: acc + size, mid: acc + size/2 };
-      acc += size;
-      return seg;
+    var size = 360 / config.prizes.length;
+    return config.prizes.map(function(p, i){
+      return { start: i * size, end: (i + 1) * size, mid: i * size + size / 2 };
     });
   }
   function polar(cx, cy, r, degFromTop){
@@ -497,12 +502,11 @@
   }
 
   function renderPrizeList(){
-    var total = totalWeight();
+    /* names only — no percentages, so friends can't read the odds */
     $("prizeGrid").innerHTML = config.prizes.map(function(p, i){
-      var pct = Math.round(p.weight / total * 1000) / 10;
       return '<div class="prize-chip"><span class="dot" style="background:' +
              PALETTE[i % PALETTE.length].bg + '"></span><span class="name">' +
-             escapeXml(p.name) + '</span><span class="pct">' + pct + '%</span></div>';
+             escapeXml(p.name) + '</span></div>';
     }).join("");
   }
 
@@ -624,9 +628,17 @@
     } else fallback();
   }
 
-  /* full share link for a config: this page's address + #c=<encoded config> */
+  /* full share link for a config: this page's address + #c=<encoded config>.
+     The owner flag is stripped, so friends never get the edit controls. */
   function buildShareUrl(cfg){
-    return location.href.split("#")[0] + "#c=" + encodeConfig(cfg);
+    try {
+      var u = new URL(location.href);
+      u.searchParams.delete("owner");
+      u.hash = "c=" + encodeConfig(cfg);
+      return u.toString();
+    } catch(e){
+      return location.href.split("#")[0].split("?")[0] + "#c=" + encodeConfig(cfg);
+    }
   }
 
   $("copyBtn").addEventListener("click", function(){
